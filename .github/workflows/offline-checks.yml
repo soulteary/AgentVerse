@@ -1,0 +1,46 @@
+name: Offline checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install the isolated registry dependencies
+        run: |
+          grep -E '^(pydantic|typing-extensions)==' requirements.txt > "$RUNNER_TEMP/registry.txt"
+          python -m pip install --only-binary=:all: -r "$RUNNER_TEMP/registry.txt"
+          python -m pip check
+      - name: Check registration, construction, isolation and missing keys
+        run: |
+          PYTHONPATH=agentverse python - <<'PYTHON'
+          from registry import Registry
+
+          registry = Registry(name='test')
+          other = Registry(name='empty')
+          @registry.register('pair')
+          def pair(left, right):
+              return (left, right)
+
+          assert registry.build('pair', left='a', right='b') == ('a', 'b')
+          assert registry.get_all_entries()['pair'] is pair
+          assert other.get_all_entries() == {}
+          try:
+              registry.build('absent')
+          except ValueError as exc:
+              assert 'absent' in str(exc)
+          else:
+              raise AssertionError('unregistered keys must be rejected')
+          PYTHON
